@@ -69,6 +69,19 @@
     background: rgba(0,0,0,0.5); border-radius: 5px; overflow: hidden; opacity: 0; transition: opacity 0.4s; pointer-events: none;
   }
   #stamina-fill { height: 100%; width: 100%; background: #ffd666; }
+  #hunt {
+    position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 10;
+    background: rgba(0,0,0,0.6); color: #fff; padding: 8px 16px; border-radius: 10px;
+    font: 15px system-ui, sans-serif; pointer-events: none; opacity: 0; transition: opacity 0.5s;
+  }
+  #hunt b { color: #ffd666; }
+  #meal {
+    position: absolute; left: 50%; bottom: 34px; width: 220px; margin-left: -110px; z-index: 10;
+    font: 12px system-ui, sans-serif; color: #fff; text-align: center; text-shadow: 0 1px 2px #000;
+    opacity: 0; transition: opacity 0.4s; pointer-events: none;
+  }
+  #meal .track { height: 8px; margin-top: 3px; background: rgba(0,0,0,0.5); border-radius: 5px; overflow: hidden; }
+  #meal-fill { height: 100%; width: 0%; background: #d9784a; }
   #animals {
     position: absolute; top: 12px; right: 12px; z-index: 10;
     display: flex; flex-direction: column; gap: 4px;
@@ -150,6 +163,8 @@
 
 <div id="stats"></div>
 <div id="stamina"><div id="stamina-fill"></div></div>
+<div id="hunt"></div>
+<div id="meal">Fressen (E halten)<div class="track"><div id="meal-fill"></div></div></div>
 <button id="mute">Ton an (M)</button>
 <div id="animals"></div>
 
@@ -2372,11 +2387,13 @@ function updateWarthogs(dt) {
   hogTime += dt;
   const lead = hogs[0];
   // the threat is whichever big animal (giraffe or lion) is closer
-  let gx = 0, gz = 0, fromGiraffe = Infinity;
+  // (seen = the distance as it feels to them: a stalking lion seems further away than it is)
+  let gx = 0, gz = 0, fromGiraffe = Infinity, seen = Infinity;
   for (const c of characters) {
     if (c.flying || c.puppet) continue;            // the eagle overhead does not worry them, nor do herd animals
     const d = Math.hypot(lead.x - c.root.position.x, lead.z - c.root.position.z);
-    if (d < fromGiraffe) { fromGiraffe = d; gx = c.root.position.x; gz = c.root.position.z; }
+    const felt = d / (c.root === lion ? lionStealth() : 1);
+    if (felt < seen) { seen = felt; fromGiraffe = d; gx = c.root.position.x; gz = c.root.position.z; }
   }
 
   // ----- what the leader wants to do -----
@@ -2384,10 +2401,10 @@ function updateWarthogs(dt) {
   if (steeredHog) {
     // the player is the leader: no plans of its own (it "arrives" at once, so it grazes whenever it stands still)
     lead.mode = 'walk'; lead.target.x = lead.x; lead.target.z = lead.z;
-  } else if (fromGiraffe < 13) lead.mode = 'flee';
+  } else if (seen < 13) lead.mode = 'flee';
   if (lead.mode === 'flee') {
     if (lead.panic > 0) lead.panic -= dt;
-    if (fromGiraffe > 38 && !(lead.panic > 0)) {
+    if (seen > 38 && !(lead.panic > 0)) {
       lead.mode = 'graze';
       lead.timer = 3 + Math.random() * 4;
     } else {
@@ -2427,6 +2444,7 @@ function updateWarthogs(dt) {
   const fleeing = lead.mode === 'flee';
 
   for (const h of hogs) {
+    if (h.caught) continue;                       // caught by a predator (see "Hunting")
     // ----- where to go and how fast -----
     let tx, tz, want;
     if (h === lead) {
@@ -2685,6 +2703,9 @@ scene.add(lion);
 function poseLion(c, dt, groundY, time) {
   const { legs, neck, head, tail } = lionParts;
   const sp = Math.abs(c.speed);
+  // stalking: belly low to the ground; feeding on a kill: crouched over it (both eased in the hunting code)
+  const crouch = c.crouchAmt || 0, eat = c.eatAmt || 0;
+  groundY -= 0.45 * crouch + 0.3 * eat;
   // a leap: up in an arc, forelegs reaching forward, hind legs trailing; dust where it lands
   let jumpY = 0, tuck = 0;
   if (c.jump > 0) {
@@ -2705,7 +2726,7 @@ function poseLion(c, dt, groundY, time) {
       legs[i].userData.lower.rotation.x = (i < 2 ? 0.8 : -0.5) * lift * (1 - tuck) + tuck * (i < 2 ? 0.3 : -0.2);
     }
     lion.position.y = groundY + Math.abs(Math.sin(c.phase)) * 0.08 * (1 + run) + jumpY;
-    neck.rotation.x = Math.sin(c.phase * 2) * 0.04 * stride + 0.12 * run;   // head goes down and forward at a run
+    neck.rotation.x = Math.sin(c.phase * 2) * 0.04 * stride + 0.12 * run + 0.25 * crouch;   // head goes down and forward at a run
     head.rotation.x = Math.sin(c.phase * 2 + 0.8) * 0.03;
     tail.rotation.z = Math.sin(c.phase) * 0.2;
     tail.rotation.x += (0.6 * run - tail.rotation.x) * 0.1;                 // tail streams out behind
@@ -2722,15 +2743,15 @@ function poseLion(c, dt, groundY, time) {
     if (jumpY > 0) lion.position.y = groundY + jumpY;
     else lion.position.y += (groundY - 1.4 * c.lieAmt - lion.position.y) * 0.2;
     // idle: slow breathing, the odd flick of the tail
-    neck.rotation.x += (Math.sin(time * 0.8) * 0.02 - 0.25 * c.lieAmt - neck.rotation.x) * 0.1;
-    head.rotation.x += (Math.sin(time * 0.5) * 0.04 - head.rotation.x) * 0.1;
+    neck.rotation.x += (Math.sin(time * 0.8) * 0.02 - 0.25 * c.lieAmt + 0.25 * crouch + 0.6 * eat - neck.rotation.x) * 0.1;
+    head.rotation.x += (Math.sin(time * 0.5) * 0.04 + eat * (0.35 + Math.sin(time * 2.2) * 0.12) - head.rotation.x) * 0.1;
     tail.rotation.z += (Math.sin(time * 1.1) * Math.max(0, Math.sin(time * 0.37)) * 0.35 - tail.rotation.z) * 0.1;
     tail.rotation.x += (1.2 * c.lieAmt - tail.rotation.x) * 0.1;      // lying: the tail is laid out behind
   }
   // roaring: the head is thrown back and the jaws gape
   const r = (performance.now() / 1000 - lionRoarAt) / 2.4;
   const open = r > 0 && r < 1 ? Math.sqrt(Math.sin(Math.PI * r)) : 0;
-  lionParts.jaw.rotation.x = 0.6 * open;
+  lionParts.jaw.rotation.x = Math.max(0.6 * open, eat * (0.12 + 0.12 * Math.sin(time * 7)));   // chewing
   lionParts.headMount.rotation.x = -0.3 * open;
 }
 
@@ -3577,7 +3598,7 @@ function updateSprint(dt) {
   playerSprint = false;
   if (!c.flying) {
     if (c.winded && c.stamina > 0.35) c.winded = false;
-    const wants = keys['shift'] && (keys['w'] || keys['arrowup']);
+    const wants = keys['shift'] && (keys['w'] || keys['arrowup']) && !(c.root === lion && keys['c']);   // no sprinting while stalking
     if (wants && !c.winded && c.stamina > 0) {
       c.stamina -= dt / c.sprintTime;
       if (c.stamina <= 0) { c.stamina = 0; c.winded = true; }
@@ -3625,8 +3646,13 @@ function helpRows(c) {
   rows.push([['Shift', 'W'], 'Sprint (solange die Puste reicht)']);
   if (c.aquatic) rows.push([['Leertaste'], 'Abtauchen (halten)']);
   if (c.canJump || c.voice === 'impala') rows.push([['Leertaste'], 'Sprung']);
-  if (c.root === lion) rows.push([['R'], 'Brüllen']);
+  if (c.root === lion) rows.push([['R'], 'Brüllen'], [['C'], 'Anschleichen (halten): die Herden bemerken dich erst spät'],
+    [[], 'Jagen: im Sprint oder Sprung ein Zebra, Impala, Büffelkalb oder Frischling erreichen'],
+    [['E'], 'Fressen (halten, neben der Beute stehend)']);
   else if (c.puppet) rows.push([['R'], c.voice === 'croc' ? 'Fauchen' : 'Ruf']);
+  if (c.voice === 'croc') rows.push([[], 'Jagen: Tiere packen, die am Ufer trinken oder durchs Wasser waten']);
+  if (c.puppet && ['zebra', 'impala', 'buffalo', 'elephant'].includes(c.voice))
+    rows.push([['L'], 'Werben: mit einem Artgenossen in der Nähe gibt es Nachwuchs']);
   return rows;
 }
 function updateHelp() {
@@ -4467,25 +4493,28 @@ function makeHerd(kind) {
   home = home || { x: 60 - herds.length * 120, z: -70 };
   herd.x = herd.tx = home.x;
   herd.z = herd.tz = home.z;
-  for (let i = 0; i < kind.count; i++) {
-    const a = kind.make(kind.sizeOf(i));
-    const oa = Math.random() * Math.PI * 2, od = kind.slotMin + Math.sqrt(Math.random()) * (kind.slotMax - kind.slotMin);
-    Object.assign(a, {
-      slot: [Math.cos(oa) * od, Math.sin(oa) * od],
-      x: herd.x + Math.cos(oa) * od, z: herd.z + Math.sin(oa) * od,
-      heading: Math.random() * Math.PI * 2, speed: 0, phase: Math.random() * 6,
-      headDown: Math.random() < 0.7, headTimer: Math.random() * 8, stride: 0,
-      leap: 0, leapIn: Math.random() * 2,
-      lie: 0, sentry: Math.random() < 0.2, charge: 0, chargeCool: 0,
-    });
-    a.root.position.set(a.x, terrainHeight(a.x, a.z), a.z);
-    // only body and neck cast shadows; legs, head and tail would double the drawing work for little gain
-    for (const piece of [...a.legs, a.head, a.tail]) piece.traverse(o => { o.castShadow = false; });
-    scene.add(a.root);
-    herd.animals.push(a);
-  }
+  for (let i = 0; i < kind.count; i++) addHerdAnimal(herd, kind.sizeOf(i));
   herds.push(herd);
   return herd;
+}
+// one more animal of size `size` for the herd, with a place of its own in it; it starts at (x, z) if given
+function addHerdAnimal(herd, size, x, z) {
+  const kind = herd.kind, a = kind.make(size);
+  const oa = Math.random() * Math.PI * 2, od = kind.slotMin + Math.sqrt(Math.random()) * (kind.slotMax - kind.slotMin);
+  Object.assign(a, {
+    slot: [Math.cos(oa) * od, Math.sin(oa) * od],
+    x: x ?? herd.x + Math.cos(oa) * od, z: z ?? herd.z + Math.sin(oa) * od,
+    heading: Math.random() * Math.PI * 2, speed: 0, phase: Math.random() * 6,
+    headDown: Math.random() < 0.7, headTimer: Math.random() * 8, stride: 0,
+    leap: 0, leapIn: Math.random() * 2,
+    lie: 0, sentry: Math.random() < 0.2, charge: 0, chargeCool: 0,
+  });
+  a.root.position.set(a.x, terrainHeight(a.x, a.z), a.z);
+  // only body and neck cast shadows; legs, head and tail would double the drawing work for little gain
+  for (const piece of [...a.legs, a.head, a.tail]) piece.traverse(o => { o.castShadow = false; });
+  scene.add(a.root);
+  herd.animals.push(a);
+  return a;
 }
 // every herd with an animal within `radius` of (x, z) bolts for at least `seconds`
 function startleHerds(x, z, radius, seconds) {
@@ -4510,8 +4539,8 @@ function updateHerd(herd, dt, time) {
   // ----- what the herd as a whole is doing -----
   const lx = lion.position.x, lz = lion.position.z;
   let lionDist = Infinity;
-  for (const a of herd.animals) lionDist = Math.min(lionDist, Math.hypot(a.x - lx, a.z - lz));
-  if (lionDist < kind.alert) {
+  for (const a of herd.animals) if (!a.caught) lionDist = Math.min(lionDist, Math.hypot(a.x - lx, a.z - lz));
+  if (lionDist < kind.alert * lionStealth()) {          // a stalking lion is noticed much later
     // most herds run; buffalo close ranks and face the lion instead
     herd.mode = kind.defiant ? 'stand' : 'flee';
     herd.panic = Math.max(herd.panic, kind.defiant ? 5 : 3);
@@ -4589,6 +4618,7 @@ function updateHerd(herd, dt, time) {
   // ----- every animal keeps to its own place in the herd -----
   const active = current.root.position;
   for (const a of herd.animals) {
+    if (a.caught) continue;                       // prey that was caught lies where it fell (see "Hunting")
     const standing = herd.mode === 'stand';
     const bunch = standing ? 0.55 : 1;            // facing the lion, they close ranks
     const tx = herd.x + a.slot[0] * bunch, tz = herd.z + a.slot[1] * bunch;
@@ -5803,6 +5833,332 @@ window.addEventListener('keydown', e => {
   if (target) switchCharacter(current === target ? (lastOnFoot || characters[0]) : target);
 });
 
+// ---------- Hunting: as the lion or the crocodile, the player can catch prey ----------
+// The lion stalks (C), then runs the prey down or pounces on it; the crocodile grabs animals at the water's edge
+// and drags them under. A caught animal drops out of its herd's code (a.caught); a while later, out of sight,
+// it comes back to life at its place in the herd, so the savanna never runs out of prey.
+const lionChar = characters[1];
+// how much closer than usual a herd lets the lion come before it notices: 1 = normal, smaller = stealthier
+function lionStealth() {
+  return 1 - 0.55 * (lionChar.crouchAmt || 0);
+}
+
+// what can be caught: zebras, impalas, buffalo calves (the adults fight back) and the young warthogs.
+// The animal each herd's player steers is left out. roll / lift: how its body is laid on its side.
+const prey = [];
+// what each herd's animals are called, adult and young (no adult name: only the young can be caught;
+// prey false: none of them can), and how big a newborn is (see "Mating")
+const HERD_NAMES = new Map([
+  [zebraHerd, { adult: 'Zebra', young: 'Zebrafohlen', baby: 0.6, prey: true }],
+  [impalaHerd, { adult: 'Impala', young: 'Impalakitz', baby: 0.6, prey: true }],
+  [buffaloHerd, { adult: null, young: 'Büffelkalb', baby: 0.55, prey: true }],
+  [elephantHerd, { adult: 'Elefant', young: 'Elefantenbaby', baby: 0.38, prey: false }],
+]);
+// put animal a of the herd on the list of prey, if it is the kind that can be caught
+function addHerdPrey(herd, a) {
+  const k = herd.kind, n = HERD_NAMES.get(herd), isYoung = a.size < 0.8;
+  if (!n.prey || (!isYoung && !n.adult)) return;
+  prey.push({ a, name: isYoung ? n.young : n.adult, voice: k.voice, reach: k.body * a.size,
+              roll: k.legLen * 0.75 * a.size, lift: k.body * 0.4 * a.size,
+              home: () => ({ x: herd.x + a.slot[0], z: herd.z + a.slot[1] }) });
+}
+for (const herd of HERD_NAMES.keys()) for (const a of herd.animals.slice(1)) addHerdPrey(herd, a);
+for (const h of hogs.slice(1)) {
+  prey.push({ a: h, name: h.size < 0.7 ? 'Frischling' : 'Warzenschwein', voice: 'hog', reach: 0.8 * h.size,
+              roll: 1.3 * h.size, lift: 0.5 * h.size,
+              home: () => ({ x: hogs[0].x + h.slot[0], z: hogs[0].z + h.slot[1] }) });
+}
+
+const huntEl = document.getElementById('hunt');
+const mealEl = document.getElementById('meal'), mealFill = document.getElementById('meal-fill');
+let huntCount = 0, mealCount = 0, huntToastUntil = 0;
+function huntToast(html) {
+  huntEl.innerHTML = html;
+  huntEl.style.opacity = 1;
+  huntToastUntil = clock.elapsedTime + 3.5;
+}
+
+// the prey p is caught by 'lion' or 'croc': it falls onto its side where it is
+function catchPrey(p, by) {
+  const a = p.a, h = a.heading, side = Math.random() < 0.5 ? 1 : -1;
+  a.caught = { by, t: 0, y0: 0, side, eaten: 0 };
+  a.speed = 0;
+  a.root.rotation.z = side * Math.PI / 2;
+  a.caught.y0 = Math.max(terrainHeight(a.x, a.z), by === 'croc' ? waterLevelAt(a.x, a.z) - p.lift : -1e9);
+  layCarcass(p, 1);
+  for (const leg of a.legs) { leg.rotation.x = (Math.random() - 0.5) * 0.4; leg.userData.lower.rotation.x = 0.2; }
+  if (a.model) a.model.position.y = 0;
+  if (a.hog) { a.hog.position.y = 0; a.hog.rotation.x = 0; }
+  if (a.neck) a.neck.rotation.set(0.5, 0, 0);
+  a.lie = 0; a.leap = 0; a.kneel = 0;
+
+  huntCount++;
+  huntToast((by === 'lion' ? '🦁 ' : '🐊 ') + '<b>' + p.name + '</b> ' + (by === 'lion' ? 'gerissen!' : 'ins Wasser gezogen!')
+            + ' &nbsp;·&nbsp; Beute: ' + huntCount + (by === 'lion' ? ' &nbsp;·&nbsp; Halte <b>E</b> zum Fressen' : ''));
+  // everything nearby bolts
+  startleHerds(a.x, a.z, 80, 8);
+  const lead = hogs[0];
+  if (Math.hypot(lead.x - a.x, lead.z - a.z) < 60) { lead.mode = 'flee'; lead.panic = 6; }
+  if (by === 'croc') { addRipple(a.x, a.z, 3); addRipple(a.x, a.z, 2); crocs[0].hissAt = performance.now() / 1000; }
+  else kickDust(a.x, terrainHeight(a.x, a.z), a.z, 1.4, 1);
+  if (audio) {
+    playCall(p.voice, 1);
+    if (by === 'croc') playSplash(1);
+    else { playStep(1); playStep(0.8, 0.07); }
+  }
+}
+
+// lay the kill on its side at size s (1 = whole; smaller as the lion eats it)
+// (rolled about its feet, the body would swing sideways by its height: the root is shifted back under it)
+function layCarcass(p, s) {
+  const a = p.a, h = a.heading, k = a.caught, off = p.roll * s * k.side;
+  a.root.scale.setScalar(s);
+  a.root.position.set(a.x + Math.cos(h) * off, k.y0 + p.lift * s, a.z - Math.sin(h) * off);
+}
+
+// back to life at its place in the herd (only called when the player is far away)
+function revivePrey(p) {
+  const a = p.a, at = p.home();
+  a.caught = null;
+  a.x = at.x; a.z = at.z; a.speed = 0;
+  a.root.rotation.z = 0;
+  a.root.scale.setScalar(1);
+  a.root.visible = true;
+  a.root.position.set(a.x, terrainHeight(a.x, a.z), a.z);
+  if (a.neck) a.neck.rotation.set(0, 0, 0);
+}
+
+function updateHunt(dt) {
+  const ease = (from, to, rate) => from + (to - from) * Math.min(1, dt * rate);
+  // the lion creeps while the player holds C
+  lionChar.crouchAmt = ease(lionChar.crouchAmt || 0, current === lionChar && keys['c'] ? 1 : 0, 6);
+
+  // ----- the lion: running (or in a leap), its muzzle reaches the prey -----
+  if (current === lionChar && (Math.abs(lionChar.speed) > 5 || lionChar.jump > 0)) {
+    const fx = lion.position.x + Math.sin(lionChar.yaw) * 1.4, fz = lion.position.z + Math.cos(lionChar.yaw) * 1.4;
+    const reach = 1.3 + (lionChar.jump > 0 ? 1.2 : 0);
+    for (const p of prey) {
+      if (!p.a.caught && Math.hypot(p.a.x - fx, p.a.z - fz) < reach + p.reach * 0.6) { catchPrey(p, 'lion'); break; }
+    }
+  }
+  // ----- the crocodile: snaps at whatever stands in or at the edge of the water in front of its jaws -----
+  const croc = crocs[0];
+  if (playerAnimal === croc && croc.speed > 0.5) {
+    const fx = croc.x + Math.sin(croc.heading) * 2.2, fz = croc.z + Math.cos(croc.heading) * 2.2;
+    for (const p of prey) {
+      if (!p.a.caught && waterDepth(p.a.x, p.a.z) > -0.8 && Math.hypot(p.a.x - fx, p.a.z - fz) < 1.4 + p.reach * 0.6) { catchPrey(p, 'croc'); break; }
+    }
+  }
+
+  // ----- the kills: the lion eats one it stands over; the crocodile's go under; all come back later -----
+  // The player's lion eats while E is held (a big animal takes longer); left to itself it just chews at it.
+  let feeding = false, meal = -1;
+  const here = current.root.position;
+  const playerLion = current === lionChar, eatKey = playerLion && keys['e'];
+  for (const p of prey) {
+    const a = p.a, k = a.caught;
+    if (!k) continue;
+    k.t += dt;
+    if (k.by === 'lion' && a.root.visible && Math.abs(lionChar.speed) < 0.5 && !(lionChar.jump > 0)
+        && Math.hypot(a.x - lion.position.x, a.z - lion.position.z) < 4 + p.reach) {
+      if (!playerLion) feeding = true;
+      else {
+        meal = Math.max(meal, k.eaten);          // shows the bar, even while E is not held
+        if (eatKey) {
+          feeding = true;
+          k.eaten = Math.min(1, k.eaten + dt / (3 + 7 * p.reach));
+          meal = k.eaten;
+          layCarcass(p, 1 - 0.6 * k.eaten);       // the kill gets smaller as it is eaten
+          if (k.eaten >= 1) {
+            a.root.visible = false;               // nothing left but a patch of dust
+            kickDust(a.x, k.y0, a.z, 1, 0.6);
+            lionChar.stamina = 1; lionChar.winded = false;     // a full belly: breath for the next hunt
+            mealCount++;
+            huntToast('🦁 <b>' + p.name + '</b> gefressen – satt! &nbsp;·&nbsp; Mahlzeiten: ' + mealCount);
+            meal = -1;
+          }
+        }
+      }
+    }
+    if (k.by === 'croc' && a.root.visible) {
+      const s = Math.min(1, k.t / 2.5);
+      a.root.position.y = k.y0 + p.lift - s * (2 + p.lift * 2);
+      if (Math.random() < dt * 3) addRipple(a.x, a.z, 1.6);
+      if (s >= 1) a.root.visible = false;
+    }
+    const far = Math.hypot(a.x - here.x, a.z - here.z) > 90;
+    const home = p.home(), homeFar = Math.hypot(home.x - here.x, home.z - here.z) > 70;
+    if ((k.t > 60 && far && homeFar) || k.t > 300) revivePrey(p);
+  }
+  lionChar.eatAmt = ease(lionChar.eatAmt || 0, feeding ? 1 : 0, 2);
+  // how much of the kill at the lion's feet is gone
+  mealEl.style.opacity = meal >= 0 ? 1 : 0;
+  if (meal >= 0) mealFill.style.width = (meal * 100).toFixed(0) + '%';
+
+  if (huntToastUntil && clock.elapsedTime > huntToastUntil) { huntEl.style.opacity = 0; huntToastUntil = 0; }
+}
+
+// ---------- Mating: as a zebra, impala, buffalo or elephant, court another adult of the herd and a young one is born ----------
+// L starts it: the nearest adult of the herd comes over, hearts rise above the two, and after a few seconds a young
+// one appears between them. It joins the herd for good (and, unless it is an elephant, can be hunted like any other).
+const MATE_TIME = 5.6, MATE_COOLDOWN = 25, MAX_BORN = 4;      // seconds of courting, seconds of rest after, young per herd
+const SPECIES = new Map([[zebraHerd, 'Zebra'], [impalaHerd, 'Impala'], [buffaloHerd, 'Büffel'], [elephantHerd, 'Elefant']]);
+
+// ----- hearts: little sprites that float up and fade -----
+const heartTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ff4d6d';
+  g.beginPath();
+  g.moveTo(32, 56);
+  g.bezierCurveTo(2, 36, 6, 4, 32, 20);
+  g.bezierCurveTo(58, 4, 62, 36, 32, 56);
+  g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+const hearts = [];
+function addHeart(x, y, z) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, transparent: true, depthWrite: false }));
+  sp.position.set(x + (Math.random() - 0.5) * 0.8, y, z + (Math.random() - 0.5) * 0.8);
+  sp.scale.setScalar(0.7 + Math.random() * 0.4);
+  scene.add(sp);
+  hearts.push({ sp, t: 0, drift: (Math.random() - 0.5) * 0.8 });
+}
+// a point just above the animal a of the herd
+const heartSpot = (herd, a) => [a.x, a.root.position.y + herd.kind.legLen * a.size * 1.5, a.z];
+
+let courting = null, nextMate = 0, bornCount = 0;
+const growing = [];                              // newborns still growing to full size
+function startMating() {
+  const a = playerAnimal, herd = a && herds.find(h => h.animals[0] === a);
+  if (!herd || !SPECIES.has(herd) || courting) return;           // warthog, hippo, crocodile: not here
+  const n = HERD_NAMES.get(herd);
+  if (clock.elapsedTime < nextMate) { huntToast('💤 Noch etwas ausruhen … (' + Math.ceil(nextMate - clock.elapsedTime) + ' s)'); return; }
+  if ((herd.born || 0) >= MAX_BORN) { huntToast('Die Herde ist gross genug.'); return; }
+  if (herd.mode === 'flee') { huntToast('Keine Zeit – die Herde ist auf der Flucht!'); return; }
+  let partner = null, best = 25;
+  for (const b of herd.animals) {
+    if (b === a || b.caught || b.size < 0.8) continue;
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (d < best) { best = d; partner = b; }
+  }
+  if (!partner) { huntToast('Kein Partner in der Nähe – geh näher zu einem anderen ' + SPECIES.get(herd)); return; }
+  courting = { a, partner, herd, n, t: 0, nextHeart: 0, slot0: partner.slot, heading: a.heading };
+  huntToast('💕 Ein ' + SPECIES.get(herd) + ' kommt zu dir …');
+}
+window.addEventListener('keydown', e => {
+  if (e.key.toLowerCase() === 'l' && !e.repeat && !photo.active) startMating();
+});
+
+function updateMating(dt) {
+  // hearts rise, drift and fade
+  for (let i = hearts.length - 1; i >= 0; i--) {
+    const h = hearts[i];
+    h.t += dt;
+    h.sp.position.y += dt * 1.3;
+    h.sp.position.x += dt * h.drift;
+    h.sp.material.opacity = Math.min(1, 3 * (1 - h.t / 2.2));
+    if (h.t > 2.2) { scene.remove(h.sp); h.sp.material.dispose(); hearts.splice(i, 1); }
+  }
+  // newborns grow from tiny to their size in a couple of seconds
+  for (let i = growing.length - 1; i >= 0; i--) {
+    const b = growing[i];
+    b.grow += dt / 2;
+    if (b.grow >= 1 || b.caught) { if (!b.caught) b.root.scale.setScalar(1); growing.splice(i, 1); }
+    else b.root.scale.setScalar(0.25 + 0.75 * smoothstep(0, 1, b.grow));
+  }
+
+  const c = courting;
+  if (!c) return;
+  const { a, partner: b, herd } = c;
+  const kind = herd.kind;
+  // broken off: the player switched animal, the partner was caught, or the herd took fright
+  if (playerAnimal !== a || b.caught || herd.mode === 'flee') {
+    endMating(c);
+    return;
+  }
+  // The partner's place in the herd moves to just in front of the player, so it walks over and stands there,
+  // facing the same way. Once it is there, the player's animal rears up and mounts it from behind, as in any
+  // nature film: forelegs over the partner's back, a few rhythmic pushes, then it slides back down.
+  if (c.t <= 0) c.heading = a.heading;            // the direction both face is fixed once the partner has been called
+  const h = c.heading, fx = Math.sin(h), fz = Math.cos(h);
+  const reach = (kind.feet[0][1] - kind.feet[3][1]) * a.size * 0.55;     // distance between the two while mounted
+  b.slot = [a.slot[0] + fx * reach, a.slot[1] + fz * reach];
+  const together = Math.hypot(b.x - (a.x + fx * reach), b.z - (a.z + fz * reach)) < 1.2;
+  if (together || c.t > 1) c.t += dt;            // the courting only counts once the partner stands in front
+  if (together) {
+    b.heading = lerpAngle(b.heading, h, Math.min(1, dt * 4));
+    b.root.rotation.y = b.heading;
+    b.headDown = false;
+  }
+  if (c.t > 0 && c.t > c.nextHeart) {
+    c.nextHeart = c.t + 0.3;
+    addHeart(...heartSpot(herd, Math.random() < 0.5 ? a : b));
+  }
+  // 0..1 s: side by side; then up (0.8 s), mounted with pushes (2.8 s), and down again (0.8 s)
+  const m = smoothstep(1.0, 1.8, c.t) * (1 - smoothstep(4.6, 5.4, c.t));
+  const pushing = smoothstep(1.8, 2.1, c.t) * (1 - smoothstep(4.3, 4.6, c.t));
+  if (c.t > 1) {
+    // the player's animal is held in place right behind the partner (the keys do nothing until it is over)
+    a.heading = h; a.speed = 0;
+    a.x += (b.x - fx * reach - a.x) * Math.min(1, dt * 6);
+    a.z += (b.z - fz * reach - a.z) * Math.min(1, dt * 6);
+    a.root.position.set(a.x, standHeight(a.x, a.z, kind.wade * a.size), a.z);
+    a.root.rotation.y = h;
+  }
+  if (m > 0.001) {
+    // rearing: the body tips up about the hind feet, which stay planted on the ground
+    const pitch = 0.65 * m, hind = kind.feet[2][1] * a.size;      // (hind < 0: behind the middle)
+    const push = Math.sin(c.t * 10) * 0.12 * a.size * pushing;
+    a.model.rotation.x = -pitch;
+    a.model.position.y += -hind * Math.sin(pitch) + Math.max(0, push) * 0.4;
+    a.model.position.z = hind * (1 - Math.cos(pitch)) + push;
+    a.legs.forEach((leg, i) => {
+      const lower = leg.userData.lower;
+      if (i < 2) {                                // forelegs reach forward over the partner's back, knees bent
+        leg.rotation.x += (-0.9 - leg.rotation.x) * m;
+        lower.rotation.x += (1.1 - lower.rotation.x) * m;
+      } else {                                    // hind legs stay upright under the tipped body
+        leg.rotation.x += (pitch - leg.rotation.x) * m;
+        lower.rotation.x *= 1 - m;
+      }
+    });
+    a.neck.rotation.x += (0.25 - a.neck.rotation.x) * m;          // head forward and down
+  } else if (c.t > 1) {
+    a.model.rotation.x = 0; a.model.position.z = 0;
+  }
+  if (c.t < MATE_TIME) return;
+
+  // ----- a young one is born between the two -----
+  const baby = addHerdAnimal(herd, c.n.baby, (a.x + b.x) / 2, (a.z + b.z) / 2);
+  baby.heading = a.heading;
+  baby.headDown = false;
+  baby.grow = 0;
+  baby.root.scale.setScalar(0.25);
+  growing.push(baby);
+  addHerdPrey(herd, baby);
+  herd.born = (herd.born || 0) + 1;
+  bornCount++;
+  nextMate = clock.elapsedTime + MATE_COOLDOWN;
+  for (let i = 0; i < 6; i++) addHeart(...heartSpot(herd, baby));
+  if (audio) {
+    if (herd === elephantHerd) playTrumpet(0.6);
+    else playCall(herd.kind.voice, 0.7);
+  }
+  huntToast('💕 Ein <b>' + c.n.young + '</b> ist geboren! &nbsp;·&nbsp; Nachwuchs: ' + bornCount);
+  endMating(c);
+}
+// over (or broken off): the partner goes back to its own place, and the player's animal stands normally again
+function endMating(c) {
+  c.partner.slot = c.slot0;
+  c.a.model.rotation.x = 0;
+  c.a.model.position.z = 0;
+  courting = null;
+}
+
 // ---------- Giraffe and lion look after themselves while the player is steering another animal ----------
 // walk towards (tx, tz), going round whatever is in the way; returns the distance still to go
 function steerTo(c, tx, tz, dt) {
@@ -6916,6 +7272,7 @@ function animate() {
     let target = 0;
     if (active && (keys['w'] || keys['arrowup']))   target = c.moveSpeed * (playerSprint ? 1.5 : 1);   // Shift: sprint
     if (active && (keys['s'] || keys['arrowdown'])) target = -c.moveSpeed * 0.6;
+    if (active && c.root === lion && keys['c']) target = Math.max(-2, Math.min(target, 4));   // stalking: a slow, low creep
     if (c.flying) {
       // a bird never stops: W = faster, S = slower, otherwise it cruises; left alone, it circles
       target = !active ? c.cruise
@@ -6966,6 +7323,7 @@ function animate() {
     for (const herd of herds) {
       if (!herd.kind.solid || c.flying) continue;
       for (const a of herd.animals) {
+        if (a.caught) continue;                   // a kill can be walked up to (and a dragged-under one is gone)
         const dx = nx - a.x, dz = nz - a.z, d = Math.hypot(dx, dz), minD = herd.kind.body * a.size + c.radius * 0.8;
         if (d < minD && d > 0.0001) { blocked = true; nx += (dx / d) * (minD - d); nz += (dz / d) * (minD - d); }
       }
@@ -7026,6 +7384,8 @@ function animate() {
   updateLife(dt, time);
   updateWater(dt, time);
   updateWaterLife(dt, time);
+  updateHunt(dt);
+  updateMating(dt);
   updateGrassPushers();
   updateBeamPools();
 
