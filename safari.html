@@ -3649,9 +3649,6 @@ function helpRows(c) {
   if (c.root === lion) rows.push([['R'], 'Brüllen'], [['C'], 'Anschleichen (halten): die Herden bemerken dich erst spät'],
     [[], 'Jagen: im Sprint oder Sprung ein Zebra, Impala, Büffelkalb oder Frischling erreichen'],
     [['E'], 'Fressen (halten, neben der Beute stehend)']);
-  else if (c.voice === 'maasai') rows.push([['R'], 'Rufen'], [['Leertaste'], 'Speer werfen (auf das Tier vor dir)'],
-    [[], 'Jagen: Zebra, Impala, Büffelkalb oder Frischling mit dem Speer treffen'],
-    [[], 'Vorsicht vor Löwen, Krokodilen, Nilpferden, Büffeln und Elefanten! Einen Löwen, der zu nahe kommt, treibt der Speer zurück']);
   else if (c.puppet) rows.push([['R'], c.voice === 'croc' ? 'Fauchen' : 'Ruf']);
   if (c.voice === 'croc') rows.push([[], 'Jagen: Tiere packen, die am Ufer trinken oder durchs Wasser waten']);
   if (c.puppet && ['zebra', 'impala', 'buffalo', 'elephant'].includes(c.voice))
@@ -5782,558 +5779,6 @@ function updateWaterLife(dt, time) {
   }
 }
 
-// ---------- Maasai: a small group of herders on foot, about two metres tall; they hunt with spears and keep clear of danger ----------
-// Built at the animals' scale (about 2.5 units to the metre), so a Maasai of 2 m stands 5 units tall.
-// Left to themselves they walk in single file from place to place, rest standing in a ring, and now and then go
-// hunting: they creep up on a zebra, impala, buffalo calf or young warthog and throw their spears at it.
-// Crocodiles, hippos, buffalo and elephants they give a wide berth (one that gets too close knocks them back);
-// a lion makes them stop, stand in a line and lower their spears at it, back away facing it if it comes closer,
-// and jab it away if it gets within reach. The leader can be played: the others follow it.
-const MAASAI_SKIN = new THREE.Color(0x3a2216);
-const MAASAI_BEADS = [0xc81e1e, 0xf2efe6, 0x1e5fbf, 0xf2c21a, 0x2e9a4a, 0xe0701c].map(c => new THREE.Color(c));
-const MAASAI_OCHRE = new THREE.Color(0x9a3a1a), MAASAI_SANDAL = new THREE.Color(0x2a1d14), MAASAI_EYE = new THREE.Color(0xe8e2d6),
-      MAASAI_PUPIL = new THREE.Color(0x120b08), MAASAI_WOOD = new THREE.Color(0x5a3a22), MAASAI_IRON = new THREE.Color(0x9a9a94);
-const maasaiMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.55 });
-const spearMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.5, metalness: 0.25 });
-// the shuka: a checked cloth, mostly red, worn wrapped round the body and knotted over the shoulders
-function makeShukaTexture(base, dark, line) {
-  const S = 128, c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  g.fillStyle = base;
-  g.fillRect(0, 0, S, S);
-  g.globalAlpha = 0.5;
-  g.fillStyle = dark;
-  for (const o of [0, 64]) { g.fillRect(o + 8, 0, 18, S); g.fillRect(0, o + 8, S, 18); }
-  g.globalAlpha = 0.9;
-  g.fillStyle = line;
-  for (const o of [0, 64]) { g.fillRect(o + 40, 0, 3, S); g.fillRect(0, o + 40, S, 3); }
-  g.globalAlpha = 1;
-  for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.1})`; g.fillRect(Math.random() * S, Math.random() * S, 2, 1); }   // the weave
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 1.2);
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return tex;
-}
-const SHUKAS = [
-  ['#b5121b', '#2a0406', '#2340a0'],
-  ['#c62a1e', '#1a1840', '#f0c419'],
-  ['#2b44a6', '#0a0e28', '#c8261c'],
-  ['#8a1640', '#2a0718', '#e08a1e'],
-  ['#d23a1a', '#3a0a08', '#f2efe6'],
-].map(([base, dark, line]) => new THREE.MeshStandardMaterial({ map: makeShukaTexture(base, dark, line), roughness: 0.95, side: THREE.DoubleSide }));
-
-// Built facing +z with the feet on y = 0; 5 units tall at look.h = 1.
-function makeMaasai(look) {
-  const root = new THREE.Group(), body = new THREE.Group();
-  root.add(body);
-  root.scale.setScalar(look.h);
-  const skin = g => tint(g, MAASAI_SKIN);
-  const bead = k => MAASAI_BEADS[(k + look.beads) % MAASAI_BEADS.length];
-  const wrap = SHUKAS[look.wrap], cape = SHUKAS[look.cape];
-  const HIP = 2.6;
-
-  // ----- body: wrapped in one shuka that falls to below the knees, a second one over the shoulders -----
-  part(body, taperedTube(sideCurve([[HIP - 0.15, 0], [3.3, 0.02], [4.12, 0]]),
-    t => (0.36 - 0.05 * Math.sin(Math.PI * Math.min(1, t / 0.7)) + 0.08 * smoothstep(0.4, 0.85, t)) * cap((1 - t) / 0.15), 20, 18).scale(1, 1, 0.62), wrap);
-  part(body, taperedTube(sideCurve([[HIP + 0.2, 0], [HIP - 0.5, 0], [1.2, 0.02]]), t => mix(0.37, 0.6, t), 10, 22), wrap);
-  part(body, blobGeo(0.56, 0.3, 0.36, 0, 3.98, -0.02), cape);
-  part(body, blobGeo(0.1, 0.1, 0.1, -0.3, 4.12, 0.22), cape);                                   // the knot
-  part(body, skin(new THREE.CylinderGeometry(0.11, 0.13, 0.45, 12).translate(0, 4.3, 0.02)), maasaiMat);   // neck
-  // the wide, flat collar of beads
-  for (let k = 0; k < 5; k++) {
-    part(body, tint(new THREE.TorusGeometry(0.17 + k * 0.05, 0.03, 6, 28).rotateX(Math.PI / 2).translate(0, 4.3 - k * 0.02, 0.02), bead(k)), maasaiMat);
-  }
-
-  // ----- head: shaved, or long braids dyed with red ochre; stretched ear lobes and a band of beads -----
-  const head = new THREE.Group();
-  head.position.set(0, 4.45, 0.03);
-  body.add(head);
-  part(head, skin(blobGeo(0.19, 0.25, 0.22, 0, 0.24, 0)), maasaiMat);                    // skull
-  part(head, skin(blobGeo(0.14, 0.12, 0.13, 0, 0.08, 0.08)), maasaiMat);                 // jaw and chin
-  part(head, skin(blobGeo(0.05, 0.07, 0.06, 0, 0.2, 0.21)), maasaiMat);                  // nose
-  for (const s of [-1, 1]) {
-    part(head, tint(new THREE.SphereGeometry(0.03, 8, 6).translate(0.075 * s, 0.28, 0.185), MAASAI_EYE), maasaiMat);
-    part(head, tint(new THREE.SphereGeometry(0.016, 6, 5).translate(0.075 * s, 0.28, 0.212), MAASAI_PUPIL), maasaiMat);
-    part(head, skin(blobGeo(0.04, 0.08, 0.05, 0.19 * s, 0.24, -0.01)), maasaiMat);      // ears
-    part(head, tint(new THREE.TorusGeometry(0.05, 0.013, 5, 14).rotateY(Math.PI / 2).translate(0.2 * s, 0.1, 0), bead(s > 0 ? 0 : 3)), maasaiMat);   // stretched lobes with beads
-  }
-  part(head, tint(new THREE.TorusGeometry(0.2, 0.018, 5, 28).rotateX(Math.PI / 2 - 0.2).translate(0, 0.36, 0), bead(2)), maasaiMat);
-  if (look.ochre) {
-    part(head, tint(blobGeo(0.21, 0.2, 0.22, 0, 0.32, -0.03), MAASAI_OCHRE), maasaiMat);
-    for (let k = -3; k <= 3; k++) part(head, rodGeo(new THREE.Vector3(k * 0.05, 0.28, -0.16), new THREE.Vector3(k * 0.07, -0.2, -0.24), 0.026, 0.02, MAASAI_OCHRE, 6), maasaiMat);
-  }
-  mergeByMaterial(head);
-
-  // ----- arms: the right one (on -x) carries the spear -----
-  const arms = [];
-  for (const s of [1, -1]) {
-    const arm = jointedLeg({ len: 1.5, top: 0.1, r: [0.1, 0.07, 0.055], knee: 0.47, hind: false, mat: maasaiMat, skin,
-      foot: (lower, y) => {
-        part(lower, skin(blobGeo(0.06, 0.11, 0.045, 0, y - 0.06, 0.01)), maasaiMat);                                    // hand
-        part(lower, tint(new THREE.TorusGeometry(0.065, 0.02, 5, 16).rotateX(Math.PI / 2).translate(0, y + 0.12, 0), bead(s > 0 ? 1 : 4)), maasaiMat);   // bracelet
-      } });
-    arm.position.set(0.47 * s, 4.03, 0);
-    arm.rotation.z = 0.06 * s;
-    body.add(arm);
-    mergeByMaterial(arm.userData.lower);
-    arms.push(arm);
-  }
-  const spear = new THREE.Group();                         // held at the grip (its origin); the blade points up
-  part(spear, rodGeo(new THREE.Vector3(0, -1.6, 0), new THREE.Vector3(0, 2.9, 0), 0.035, 0.03, MAASAI_WOOD, 6), spearMat);
-  part(spear, rodGeo(new THREE.Vector3(0, 2.85, 0), new THREE.Vector3(0, 3.16, 0), 0.042, 0.035, MAASAI_IRON, 6), spearMat);
-  part(spear, tint(new THREE.ConeGeometry(0.09, 0.9, 4).scale(1, 1, 0.3).translate(0, 3.6, 0), MAASAI_IRON), spearMat);   // the long blade
-  part(spear, rodGeo(new THREE.Vector3(0, -1.6, 0), new THREE.Vector3(0, -2.1, 0), 0.036, 0.008, MAASAI_IRON, 6), spearMat);   // the spike at the butt
-  mergeByMaterial(spear);
-  spear.position.set(0, -0.85, 0.02);
-  arms[1].userData.lower.add(spear);
-
-  // ----- legs: long and thin, sandals and beaded anklets -----
-  const legs = [];
-  for (const s of [1, -1]) {
-    const leg = jointedLeg({ len: HIP - 0.04, top: 0.15, r: [0.16, 0.095, 0.065], knee: 0.5, hind: false, mat: maasaiMat, skin,
-      foot: (lower, y) => {
-        part(lower, skin(blobGeo(0.06, 0.05, 0.14, 0, y + 0.07, 0.07)), maasaiMat);
-        part(lower, tint(blobGeo(0.075, 0.025, 0.17, 0, y + 0.025, 0.07), MAASAI_SANDAL), maasaiMat);
-        part(lower, tint(new THREE.TorusGeometry(0.075, 0.022, 5, 16).rotateX(Math.PI / 2).translate(0, y + 0.28, 0), bead(s > 0 ? 2 : 0)), maasaiMat);
-      } });
-    leg.position.set(0.15 * s, HIP, 0);
-    body.add(leg);
-    mergeByMaterial(leg.userData.lower);
-    legs.push(leg);
-  }
-  mergeByMaterial(body);
-  return { root, body, head, arms, legs, spear, spearHome: spear.position.clone() };
-}
-
-const maasai = [];
-const maasaiGroup = { x: 0, z: 0, tx: 0, tz: 0, heading: 0, pace: 0, mode: 'rest', timer: 6, prey: null, huntTime: 0, told: {}, spaceWas: false };
-{
-  const looks = [
-    { wrap: 0, cape: 1, ochre: true,  beads: 0, h: 1.02 },
-    { wrap: 2, cape: 0, ochre: false, beads: 2, h: 0.97 },
-    { wrap: 4, cape: 3, ochre: true,  beads: 4, h: 1.0 },
-    { wrap: 1, cape: 2, ochre: false, beads: 1, h: 0.95 },
-    { wrap: 3, cape: 4, ochre: false, beads: 3, h: 1.03 },
-  ];
-  // somewhere dry, not too far from the start
-  let home = null;
-  for (let tries = 0; tries < 60 && !home; tries++) {
-    const s = freeSpot(40, 90, 8);
-    if (s && waterShape(s.x, s.z) > 2.6) home = s;
-  }
-  home = home || { x: -45, z: 50 };
-  const g = maasaiGroup;
-  g.x = g.tx = home.x; g.z = g.tz = home.z;
-  looks.forEach((look, i) => {
-    const m = makeMaasai(look);
-    const a = (i / looks.length) * Math.PI * 2;
-    Object.assign(m, {
-      ring: [Math.cos(a) * 3.2, Math.sin(a) * 3.2], x: home.x + Math.cos(a) * 3.2, z: home.z + Math.sin(a) * 3.2,
-      heading: Math.atan2(-Math.cos(a), -Math.sin(a)), speed: 0, phase: Math.random() * 6, back: false, alert: false,
-      raise: 0, jab: 0, jabCool: 0, flight: null, seed: Math.random() * 10, step: 0, stuck: 0, squeeze: 0, dodge: 0, knock: 0, hitCool: 0,
-    });
-    m.root.position.set(m.x, terrainHeight(m.x, m.z), m.z);
-    m.root.rotation.y = m.heading;
-    scene.add(m.root);
-    maasai.push(m);
-  });
-}
-
-// what a Maasai keeps away from: where it is, how close is too close (r), and how close is an attack (hit)
-const _maasaiDanger = [];
-function maasaiDangers() {
-  const out = _maasaiDanger;
-  out.length = 0;
-  for (const c of crocs) out.push({ x: c.x, z: c.z, r: 17, hit: 3.6, name: 'Krokodil' });
-  for (const h of hippos) out.push({ x: h.x, z: h.z, r: 18, hit: 4.5, name: 'Nilpferd' });
-  for (const a of buffaloHerd.animals) if (!a.caught && a.size > 0.8) out.push({ x: a.x, z: a.z, r: 16, hit: 3.4, name: 'Büffel' });
-  for (const a of elephantHerd.animals) if (a.size > 0.7) out.push({ x: a.x, z: a.z, r: 22, hit: 5.5, name: 'Elefanten' });
-  return out;
-}
-// where the group walks next: somewhere dry and away from the dangerous animals (around noon: into the shade)
-function maasaiDestination(g) {
-  if (sunHeight > 0.8 && homeTrees.length) {
-    const t = treeSpot({ x: g.x, z: g.z }, 90, 3.5);
-    if (waterShape(t.x, t.z) > 2.4) return t;
-  }
-  for (let tries = 0; tries < 30; tries++) {
-    const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 60;
-    let tx = g.x + Math.cos(a) * d, tz = g.z + Math.sin(a) * d;
-    const r = Math.hypot(tx, tz);
-    if (r > 140) { tx *= 140 / r; tz *= 140 / r; }
-    if (waterShape(tx, tz) < 2.4) continue;                  // not down by the water: crocodiles and hippos live there
-    if (Math.hypot(tx - lion.position.x, tz - lion.position.z) < 50) continue;
-    if (buffaloHerd.animals.some(a => Math.hypot(a.x - tx, a.z - tz) < 35)) continue;
-    if (elephantHerd.animals.some(a => Math.hypot(a.x - tx, a.z - tz) < 35)) continue;
-    return { x: tx, z: tz };
-  }
-  return { x: g.x, z: g.z };
-}
-// the nearest animal worth hunting (on dry land, not the one the player is)
-function maasaiPickPrey(x, z, range) {
-  let best = null, bd = range;
-  for (const p of prey) {
-    const a = p.a;
-    if (a.caught || a === playerAnimal || waterShape(a.x, a.z) < 1.6) continue;
-    const d = Math.hypot(a.x - x, a.z - z);
-    if (d < bd) { bd = d; best = p; }
-  }
-  return best;
-}
-// a message for the player, if the group is anywhere near (each kind at most every 30 seconds)
-function maasaiTell(kind, html, force) {
-  const g = maasaiGroup, here = current.root.position;
-  if (!force && Math.hypot(g.x - here.x, g.z - here.z) > 110) return;
-  if (clock.elapsedTime - (g.told[kind] ?? -99) < (force ? 4 : 30)) return;
-  g.told[kind] = clock.elapsedTime;
-  huntToast(html);
-}
-// a call: two long, sung notes ("oo-hey") from a deep voice
-function playMaasaiCall(vol) {
-  if (!audio || vol < 0.02) return;
-  const { ctx } = audio, t = ctx.currentTime;
-  [[0, 0.5, 130, 140, 650], [0.45, 0.6, 175, 160, 900]].forEach(([at, len, f0, f1, formant]) => {
-    const t0 = t + at, osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(f0, t0);
-    osc.frequency.linearRampToValueAtTime(f1, t0 + len);
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass'; band.frequency.value = formant; band.Q.value = 3;
-    const low = ctx.createBiquadFilter();
-    low.type = 'lowpass'; low.frequency.value = 2200;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.3 * vol, t0 + 0.06);
-    g.gain.setValueAtTime(0.3 * vol, t0 + len - 0.12);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
-    osc.connect(band).connect(low).connect(g).connect(audio.master);
-    osc.start(t0);
-    osc.stop(t0 + len + 0.05);
-  });
-}
-
-// ----- the spear: thrown at (tx, tz), flies in an arc, and kills whatever it comes down on -----
-const SPEAR_TIP = 4.05, _up = new THREE.Vector3(0, 1, 0), _spA = new THREE.Vector3(), _spB = new THREE.Vector3();
-function throwSpear(m, tx, tz, ty) {
-  const dist = Math.hypot(tx - m.x, tz - m.z);
-  const from = new THREE.Vector3(m.x + Math.sin(m.heading) * 0.6, m.root.position.y + 5.2, m.z + Math.cos(m.heading) * 0.6);
-  m.flight = { t: 0, T: 0.35 + dist * 0.03, from, to: new THREE.Vector3(tx, ty ?? terrainHeight(tx, tz) - 0.2, tz), arc: 1 + dist * 0.12, landed: false, hit: null, stuck: 0 };
-  scene.attach(m.spear);
-  m.jab = 1;
-  if (audio) playStep(0.3);
-}
-// aim at prey p, leading it by how far it runs while the spear is in the air
-function throwAt(m, p) {
-  const a = p.a, dist = Math.hypot(a.x - m.x, a.z - m.z), lead = Math.min(a.speed, 14) * (0.35 + dist * 0.03);
-  const tx = a.x + Math.sin(a.heading) * lead, tz = a.z + Math.cos(a.heading) * lead;
-  throwSpear(m, tx, tz, terrainHeight(tx, tz) + 0.6 * p.roll);
-}
-function updateSpear(m, dt) {
-  const f = m.flight;
-  f.t += dt;
-  if (f.t < f.T) {
-    // the tip follows the arc; the shaft trails behind it
-    const u = f.t / f.T, u2 = Math.min(1, u + 0.03);
-    _spA.lerpVectors(f.from, f.to, u); _spA.y += 4 * u * (1 - u) * f.arc;
-    _spB.lerpVectors(f.from, f.to, u2); _spB.y += 4 * u2 * (1 - u2) * f.arc;
-    _spB.sub(_spA).normalize();
-    m.spear.quaternion.setFromUnitVectors(_up, _spB);
-    m.spear.position.copy(_spA).addScaledVector(_spB, -SPEAR_TIP);
-    return;
-  }
-  if (!f.landed) {
-    f.landed = true;
-    for (const p of prey) {
-      const a = p.a;
-      if (!a.caught && a !== playerAnimal && Math.hypot(a.x - f.to.x, a.z - f.to.z) < 1.4 + p.reach * 0.7) { f.hit = p; break; }
-    }
-    const ground = terrainHeight(f.to.x, f.to.z);
-    if (f.hit) {
-      catchPrey(f.hit, 'maasai');
-      const g = maasaiGroup;
-      if (g.mode === 'hunt') { g.mode = 'feast'; g.timer = 25; g.tx = f.hit.a.x; g.tz = f.hit.a.z; }
-    } else {
-      // a miss: it sticks in the ground, and everything near the spot runs
-      m.spear.position.y -= f.to.y - (ground - 0.2);
-      if (waterDepth(f.to.x, f.to.z) > 0.03) addRipple(f.to.x, f.to.z, 1); else kickDust(f.to.x, ground, f.to.z, 0.5, 0.4);
-      startleHerds(f.to.x, f.to.z, 40, 5);
-      const lead = hogs[0];
-      if (Math.hypot(lead.x - f.to.x, lead.z - f.to.z) < 30) { lead.mode = 'flee'; lead.panic = 5; }
-    }
-    return;
-  }
-  // stuck in the ground or in the kill; picked up again after a while
-  f.stuck += dt;
-  if (f.stuck > (f.hit ? 6 : 3.5)) {
-    m.arms[1].userData.lower.add(m.spear);
-    m.spear.position.copy(m.spearHome);
-    m.spear.quaternion.identity();
-    m.spear.scale.set(1, 1, 1);
-    m.flight = null;
-  }
-}
-
-// ----- how a Maasai moves its limbs -----
-function poseMaasai(m, dt, time, lookAt) {
-  const ease = (from, to, rate) => from + (to - from) * Math.min(1, dt * rate);
-  const amt = Math.min(1, m.speed / 1.5), run = smoothstep(4.5, 8, m.speed);
-  m.phase += dt * m.speed * mix(1.7, 1.05, run) * (m.back ? -1 : 1);
-  const swing = (0.42 + 0.28 * run) * amt;
-  for (let i = 0; i < 2; i++) {
-    const p = m.phase + i * Math.PI;
-    m.legs[i].rotation.x = Math.sin(p) * swing;
-    m.legs[i].userData.lower.rotation.x = 0.05 + Math.max(0, -Math.cos(p)) * (0.8 + 0.7 * run) * amt;
-  }
-  m.raise = ease(m.raise, m.alert ? 1 : 0, 4);
-  m.jab = Math.max(0, m.jab - dt * 2.2);
-  const jab = Math.sin(Math.PI * m.jab);                // 0 -> 1 -> 0: a thrust or a throw
-  const [left, right] = m.arms;
-  left.rotation.x = -Math.sin(m.phase) * swing * 0.8;
-  left.userData.lower.rotation.x = -(0.2 + 0.7 * run);
-  right.rotation.x = mix(Math.sin(m.phase) * swing * 0.35 - 0.1, -0.75, m.raise) - jab * 1.4;
-  right.userData.lower.rotation.x = mix(-0.3, -0.9, m.raise) + jab * 0.6;
-  if (!m.flight) {
-    // the spear is carried upright, lowered towards a lion, thrust forward in a jab
-    const tilt = mix(0.08, 1.15, m.raise) + jab * 0.35;
-    m.spear.rotation.x = tilt - right.rotation.x - right.userData.lower.rotation.x;
-  }
-  m.body.position.y = -Math.abs(Math.sin(m.phase)) * 0.06 * amt * (1 + run);
-  m.body.rotation.x = 0.14 * run * (m.back ? -0.5 : 1) + 0.04 * m.raise;
-  // the head turns to watch whatever matters; otherwise it looks about now and then
-  let look = m.speed < 1 ? Math.sin(time * 0.35 + m.seed) * 0.5 : 0;
-  if (lookAt !== null) {
-    const rel = lookAt - m.heading;
-    look = Math.max(-1, Math.min(1, Math.atan2(Math.sin(rel), Math.cos(rel))));
-  }
-  m.head.rotation.y = ease(m.head.rotation.y, look, 3);
-}
-
-function updateMaasai(dt, time) {
-  const g = maasaiGroup, n = maasai.length, leader = maasai[0];
-  const led = playerAnimal === leader;
-  const lp = lion.position;
-  let lionD = Infinity;
-  for (const m of maasai) lionD = Math.min(lionD, Math.hypot(m.x - lp.x, m.z - lp.z));
-  const lionSeen = lionD / lionStealth() < 32;
-  // every danger pushes the group away from it, the harder the closer it is
-  let ax = 0, az = 0, worst = 0, worstName = '';
-  const dangers = maasaiDangers();
-  for (const d of dangers) for (const m of maasai) {
-    const dx = m.x - d.x, dz = m.z - d.z, dd = Math.hypot(dx, dz);
-    if (dd < d.r && dd > 0.01) {
-      const w = 1 - dd / d.r;
-      ax += dx / dd * w; az += dz / dd * w;
-      if (w > worst) { worst = w; worstName = d.name; }
-    }
-  }
-
-  // ----- what the group as a whole is doing -----
-  const guarding = g.mode === 'guard' || g.mode === 'backoff';
-  if (led) {
-    // the player leads: no plans of their own, but they still warn you
-    g.mode = 'led'; g.prey = null;
-    g.x = leader.x; g.z = leader.z; g.heading = leader.heading; g.pace = leader.speed;
-    if (lionSeen) maasaiTell('lion', '⚠️ <b>Löwe</b> in der Nähe – die Speere sind bereit (Leertaste: werfen)', true);
-    else if (worst > 0.3) maasaiTell(worstName, '⚠️ Vorsicht: <b>' + worstName + '</b> – halte Abstand!', true);
-  } else if (lionSeen || (guarding && lionD < 45)) {
-    if (!guarding) maasaiTell('lion', '⚠️ Die <b>Massai</b> haben den Löwen gesehen – sie halten die Speere bereit');
-    g.mode = lionD < 15 ? 'backoff' : 'guard';
-    g.prey = null;
-  } else if (worst > 0) {
-    if (g.mode !== 'avoid') maasaiTell(worstName, '⚠️ Die <b>Massai</b> halten Abstand: ' + worstName);
-    g.mode = 'avoid';
-    g.prey = null;
-  } else if (guarding || g.mode === 'avoid' || g.mode === 'led') {
-    g.mode = 'rest'; g.timer = 6 + Math.random() * 6;
-  }
-
-  let pace = 0;
-  const night = dayAmount < 0.15;
-  if (g.mode === 'backoff') {
-    const d = Math.hypot(g.x - lp.x, g.z - lp.z) || 1;
-    g.tx = g.x + (g.x - lp.x) / d * 10; g.tz = g.z + (g.z - lp.z) / d * 10;
-    pace = 2.2;
-  } else if (g.mode === 'avoid') {
-    const l = Math.hypot(ax, az) || 1;
-    g.tx = g.x + ax / l * 20; g.tz = g.z + az / l * 20;
-    pace = worst > 0.4 ? 7.5 : 5;
-  } else if (g.mode === 'hunt') {
-    g.huntTime += dt;
-    const a = g.prey && g.prey.a;
-    const d = a ? Math.hypot(a.x - g.x, a.z - g.z) : Infinity;
-    if (!a || a.caught || a === playerAnimal || g.huntTime > 50 || d > 90) {
-      g.mode = 'rest'; g.timer = 10 + Math.random() * 10; g.prey = null;
-    } else {
-      g.tx = a.x; g.tz = a.z;
-      pace = d > 45 ? 7.5 : d > 10 ? 3.2 : 0;          // jog closer, then creep up
-    }
-  } else if (g.mode === 'feast') {
-    // gathered round the kill
-    pace = Math.hypot(g.tx - g.x, g.tz - g.z) > 1 ? 3.4 : 0;
-    g.timer -= dt;
-    if (g.timer <= 0) { g.mode = 'rest'; g.timer = 5; }
-  } else if (g.mode === 'walk') {
-    pace = 3.4;
-    if (Math.hypot(g.tx - g.x, g.tz - g.z) < 1.5) { g.mode = 'rest'; g.timer = 15 + Math.random() * 20; }
-  } else if (g.mode === 'rest') {
-    if (!night) g.timer -= dt;                          // at night they stay where they are
-    if (g.timer <= 0) {
-      const p = Math.random() < 0.45 ? maasaiPickPrey(g.x, g.z, 110) : null;
-      if (p) {
-        g.mode = 'hunt'; g.prey = p; g.huntTime = 0;
-        maasaiTell('hunt', '🗡️ Die <b>Massai</b> gehen auf die Jagd – Ziel: ' + p.name);
-      } else {
-        const t = maasaiDestination(g);
-        g.tx = t.x; g.tz = t.z; g.mode = 'walk';
-      }
-    }
-  }
-  if (!led) {
-    const dx = g.tx - g.x, dz = g.tz - g.z, dist = Math.hypot(dx, dz);
-    if (pace > 0 && dist > 0.3) {
-      let dir = Math.atan2(dx, dz);
-      // never straight through the water: veer round it
-      for (let k = 0; k < 9; k++) {
-        const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.4;
-        if (waterShape(g.x + Math.sin(dir + turn) * 8, g.z + Math.cos(dir + turn) * 8) > 1.5) { dir += turn; break; }
-      }
-      // do not run away from the ones held up behind a rock
-      const lag = Math.hypot(g.x - leader.x, g.z - leader.z);
-      const v = Math.min(dist, pace * dt * (lag > 6 ? 0.3 : 1));
-      g.x += Math.sin(dir) * v; g.z += Math.cos(dir) * v;
-      g.heading = lerpAngle(g.heading, dir, Math.min(1, dt * 3));
-    }
-    g.pace = pace;
-  }
-
-  // ----- each Maasai: its place in the group, then moving, throwing, jabbing and being knocked back -----
-  const lineAim = Math.atan2(lp.x - g.x, lp.z - g.z);
-  const lining = g.mode === 'guard' || g.mode === 'backoff';
-  const target = g.prey && g.prey.a;
-  const here = current.root.position;
-  for (let i = 0; i < n; i++) {
-    const m = maasai[i];
-    const steered = led && i === 0;
-    let sx, sz, face = null;
-    if (g.mode === 'guard' || g.mode === 'backoff') {
-      const off = (i - (n - 1) / 2) * 2.1;               // a line across the lion's path
-      sx = g.x + Math.cos(lineAim) * off; sz = g.z - Math.sin(lineAim) * off;
-      face = Math.atan2(lp.x - m.x, lp.z - m.z);
-    } else if (g.mode === 'rest' || g.mode === 'feast') {
-      sx = g.x + m.ring[0]; sz = g.z + m.ring[1];
-      face = Math.atan2(g.x - m.x, g.z - m.z);
-    } else {                                             // single file behind the leader
-      const s = Math.sin(g.heading), c = Math.cos(g.heading), back = i * 2.6, side = i ? (i % 2 ? 0.4 : -0.4) : 0;
-      sx = g.x - s * back + c * side; sz = g.z - c * back - s * side;
-    }
-    let dx = sx - m.x, dz = sz - m.z;
-    const d = Math.hypot(dx, dz);
-    let want = d < 0.5 ? 0 : Math.min(Math.max(g.pace, 3.4) + 2, 0.6 + d * 1.3);
-    if (g.mode === 'backoff') want = Math.min(want, 3);
-    let aim = Math.atan2(dx, dz);
-    if (steered) {
-      // the player: W = run, Shift + W = sprint, S = walk, A / D = turn (or drag with the mouse)
-      if (keys['a'] || keys['arrowleft'])  m.heading += 2.6 * dt;
-      if (keys['d'] || keys['arrowright']) m.heading -= 2.6 * dt;
-      if (userInteracting) m.heading = lerpAngle(m.heading, Math.atan2(m.x - camera.position.x, m.z - camera.position.z), 0.12);
-      want = (keys['w'] || keys['arrowup']) ? (playerSprint ? 12 : 7.5) : (keys['s'] || keys['arrowdown']) ? 3.2 : 0;
-      aim = m.heading;
-      // Space: throw the spear at the animal ahead (or just ahead, if there is none)
-      if (keys[' '] && !g.spaceWas && !m.flight) {
-        let best = null, bd = 34;
-        for (const p of prey) {
-          const a = p.a;
-          if (a.caught) continue;
-          const pd = Math.hypot(a.x - m.x, a.z - m.z), rel = Math.atan2(a.x - m.x, a.z - m.z) - m.heading;
-          if (pd < bd && Math.abs(Math.atan2(Math.sin(rel), Math.cos(rel))) < 0.45) { bd = pd; best = p; }
-        }
-        if (best) throwAt(m, best);
-        else throwSpear(m, m.x + Math.sin(m.heading) * 20, m.z + Math.cos(m.heading) * 20);
-      }
-      g.spaceWas = !!keys[' '];
-    } else if (m.dodge > 0) { m.dodge -= dt; aim += m.dodgeSide * 1.3; }
-    const vx = Math.sin(aim), vz = Math.cos(aim);
-    m.speed += (want - m.speed) * Math.min(1, dt * 4);
-
-    // move, keeping clear of trunks, boulders and each other
-    let nx = m.x + vx * m.speed * dt, nz = m.z + vz * m.speed * dt;
-    if (m.knock > 0.05) { nx += m.knockX * m.knock * dt; nz += m.knockZ * m.knock * dt; m.knock *= Math.max(0, 1 - 4 * dt); }
-    let bumped = false;
-    if (m.squeeze > 0) m.squeeze -= dt;
-    else for (const b of collisionBodies) {
-      const ox = nx - b.x, oz = nz - b.z, od = Math.hypot(ox, oz), minD = b.r + 0.45;
-      if (od < minD && od > 0.0001) {
-        bumped = true;
-        nx += (ox / od) * (minD - od); nz += (oz / od) * (minD - od);
-        if (!(m.dodge > 0)) { m.dodge = 1.2; m.dodgeSide = (Math.cos(aim) * ox - Math.sin(aim) * oz) > 0 ? 1 : -1; }
-      }
-    }
-    m.stuck = Math.max(0, m.stuck + (bumped ? dt : -dt * 0.5));
-    if (m.stuck > 2.5) { m.stuck = 0; m.squeeze = 2.5; }
-    for (const o of maasai) {
-      if (o === m) continue;
-      const ox = nx - o.x, oz = nz - o.z, od = Math.hypot(ox, oz);
-      if (od < 1.1 && od > 0.0001) { nx += ox / od * (1.1 - od) * 0.5; nz += oz / od * (1.1 - od) * 0.5; }
-    }
-    m.x = nx; m.z = nz;
-    m.root.position.set(nx, standHeight(nx, nz, 3.5), nz);    // in deep water they swim
-
-    // which way they face: where they walk, or towards what they watch (a lion: they walk backwards, facing it)
-    const toPrey = target ? Math.hypot(target.x - m.x, target.z - m.z) : Infinity;
-    if (g.mode === 'hunt' && toPrey < 24 && m.speed < 3.6) face = Math.atan2(target.x - m.x, target.z - m.z);
-    if (!steered) {
-      const facing = lining && face !== null ? face : m.speed > 0.6 && d > 0.6 ? aim : face;
-      if (facing !== null) m.heading = lerpAngle(m.heading, facing, Math.min(1, dt * 4));
-    }
-    m.back = Math.sin(m.heading) * vx + Math.cos(m.heading) * vz < -0.3;
-    m.root.rotation.y = m.heading;
-
-    // ----- spears: thrown at the prey, jabbed at a lion that comes too close -----
-    if (g.mode === 'hunt' && target && !m.flight && toPrey < 16 && Math.random() < dt * 2.5) throwAt(m, g.prey);
-    if (m.flight) updateSpear(m, dt);
-    const lionNear = Math.hypot(lp.x - m.x, lp.z - m.z);
-    if (m.jabCool > 0) m.jabCool -= dt;
-    if (lionNear < 4.5 && !m.flight && !(m.jabCool > 0)) {
-      m.jab = 1; m.jabCool = 2;
-      knockBack(characters[1], m.x, m.z);
-      maasaiTell('jab', '🗡️ Ein <b>Massai</b> treibt den Löwen mit dem Speer zurück!', steered || current === characters[1]);
-    }
-    // too close to a crocodile, hippo, buffalo or elephant: it lunges, and the Maasai is thrown back
-    if (m.hitCool > 0) m.hitCool -= dt;
-    else for (const dg of dangers) {
-      const ox = m.x - dg.x, oz = m.z - dg.z, od = Math.hypot(ox, oz);
-      if (od < dg.hit && od > 0.001) {
-        m.knockX = ox / od; m.knockZ = oz / od; m.knock = 18; m.speed = 0; m.hitCool = 1.5;
-        kickDust(m.x, m.root.position.y, m.z, 0.8, 0.8);
-        if (dg.name === 'Krokodil') { addRipple(dg.x, dg.z, 2); for (const c of crocs) if (Math.hypot(c.x - dg.x, c.z - dg.z) < 0.1) c.hissAt = performance.now() / 1000; }
-        if (steered) {
-          maasaiTell('hit', '💥 Das <b>' + dg.name + '</b> hat dich angegriffen – zurück, halte Abstand!', true);
-          if (audio) { playStep(1); playStep(0.8, 0.07); }
-        }
-        break;
-      }
-    }
-
-    m.alert = lionD < 40 || (g.mode === 'hunt' && toPrey < 24) || (steered && lionSeen);
-    const watch = lining || (led && lionD < 40) ? Math.atan2(lp.x - m.x, lp.z - m.z)
-                : g.mode === 'hunt' && toPrey < 40 ? Math.atan2(target.x - m.x, target.z - m.z) : null;
-    poseMaasai(m, dt, time, watch);
-
-    // a puff of dust when running, rings in the water
-    const step = Math.floor(m.phase / Math.PI);
-    if (step !== m.step) {
-      m.step = step;
-      if (m.speed > 0.8 && Math.hypot(m.x - here.x, m.z - here.z) < 80) {
-        if (waterDepth(m.x, m.z) > 0.03) addRipple(m.x, m.z, 0.6);
-        else if (m.speed > 5) kickDust(m.x, m.root.position.y, m.z, 0.35, 0.25);
-      }
-    }
-  }
-}
-
 // ---------- More animals to play: one of each herd kind, and the warthog leader ----------
 // These are steered inside their own herd code (they stay real members of their herd); this record only
 // tells the camera, the sound and the switch buttons about them.
@@ -6355,13 +5800,12 @@ for (const c of [
   puppetCharacter('Elefant', elephantHerd.animals[0], 'elephant', 1.3, 26, 13, 6.5, 3),
   Object.assign(puppetCharacter('Nilpferd', hippos[0], 'hippo', 1.0, 17, 7, 2.6, 4), { aquatic: true }),
   Object.assign(puppetCharacter('Krokodil', crocs[0], 'croc', 0.3, 13, 4.5, 0.8, 3), { aquatic: true }),
-  puppetCharacter('Massai', maasai[0], 'maasai', 0.15, 13, 6, 4.2, 6),
 ]) {
   characters.push(c);
   addAnimalButton(c);
 }
 
-// the jeep is the twelfth character; J climbs in and out (Tab also reaches it)
+// the jeep is the eleventh character; J climbs in and out (Tab also reaches it)
 const jeepChar = {
   name: 'Jeep', root: jeep, pose: poseJeep, vehicle: true,
   yaw: 2.4, speed: 0, phase: 0, terrainY: 0, stepWeight: 0,
@@ -6371,7 +5815,7 @@ const jeepChar = {
 };
 characters.push(jeepChar);
 addAnimalButton(jeepChar);
-// the helicopter is the thirteenth; H climbs in and out
+// the helicopter is the twelfth; H climbs in and out
 const heliChar = {
   name: 'Helikopter', root: heli, pose: poseHeli, heli: true, flying: true,
   yaw: 0.6, speed: 0, phase: 0, terrainY: 0, stepWeight: 0,
@@ -6448,12 +5892,8 @@ function catchPrey(p, by) {
   if (a.neck) a.neck.rotation.set(0.5, 0, 0);
   a.lie = 0; a.leap = 0; a.kneel = 0;
 
-  // (the Maasai hunt on their own too: their kills only count, and are only heard, when the player is near)
-  const seen = by !== 'maasai' || current === characters.find(c => c.voice === 'maasai')
-             || Math.hypot(a.x - current.root.position.x, a.z - current.root.position.z) < 110;
-  if (by !== 'maasai' || playerAnimal === maasai[0]) huntCount++;
-  if (by === 'maasai') { if (seen) huntToast('🗡️ <b>' + p.name + '</b> von den Massai mit dem Speer erlegt! &nbsp;·&nbsp; Beute: ' + huntCount); }
-  else huntToast((by === 'lion' ? '🦁 ' : '🐊 ') + '<b>' + p.name + '</b> ' + (by === 'lion' ? 'gerissen!' : 'ins Wasser gezogen!')
+  huntCount++;
+  huntToast((by === 'lion' ? '🦁 ' : '🐊 ') + '<b>' + p.name + '</b> ' + (by === 'lion' ? 'gerissen!' : 'ins Wasser gezogen!')
             + ' &nbsp;·&nbsp; Beute: ' + huntCount + (by === 'lion' ? ' &nbsp;·&nbsp; Halte <b>E</b> zum Fressen' : ''));
   // everything nearby bolts
   startleHerds(a.x, a.z, 80, 8);
@@ -6461,7 +5901,7 @@ function catchPrey(p, by) {
   if (Math.hypot(lead.x - a.x, lead.z - a.z) < 60) { lead.mode = 'flee'; lead.panic = 6; }
   if (by === 'croc') { addRipple(a.x, a.z, 3); addRipple(a.x, a.z, 2); crocs[0].hissAt = performance.now() / 1000; }
   else kickDust(a.x, terrainHeight(a.x, a.z), a.z, 1.4, 1);
-  if (audio && seen) {
+  if (audio) {
     playCall(p.voice, 1);
     if (by === 'croc') playSplash(1);
     else { playStep(1); playStep(0.8, 0.07); }
@@ -6930,7 +6370,6 @@ function updateGrassPushers() {
   for (const c of characters) if (!c.flying && !c.puppet) add(c.root.position.x, c.root.position.z, c.radius * 1.6);
   for (const c of characters) if (c.heli && c.rotor > 25 && c.alt - c.terrainY < 30) add(c.root.position.x, c.root.position.z, 15);   // rotor wash
   for (const h of hogs) add(h.x, h.z, 1.5 * h.size);
-  for (const m of maasai) add(m.x, m.z, 0.9);
   for (const herd of herds) for (const a of herd.animals) add(a.x, a.z, herd.kind.body * 1.7 * a.size);
   _pushList.sort((a, b) => a.d - b.d);
   for (let i = 0; i < GRASS_PUSHERS; i++) {
@@ -7453,8 +6892,7 @@ function roar() {
   if (current.puppet) {                            // R as a herd animal or warthog: its own call
     if (audio && clock.elapsedTime - lastRoar > 1.5) {
       lastRoar = clock.elapsedTime;
-      if (current.voice === 'maasai') playMaasaiCall(1);
-      else if (current.voice === 'elephant') { playTrumpet(1); trumpetPose(current.puppet); }
+      if (current.voice === 'elephant') { playTrumpet(1); trumpetPose(current.puppet); }
       else if (current.voice === 'hippo') playHippo(1);
       else playCall(current.voice === 'croc' ? 'impala' : current.voice, 1);
       if (current.voice === 'croc') current.puppet.hissAt = performance.now() / 1000;   // the crocodile hisses
@@ -7890,11 +7328,6 @@ function animate() {
         if (d < minD && d > 0.0001) { blocked = true; nx += (dx / d) * (minD - d); nz += (dz / d) * (minD - d); }
       }
     }
-    // nor through the Maasai
-    if (!c.flying) for (const m of maasai) {
-      const dx = nx - m.x, dz = nz - m.z, d = Math.hypot(dx, dz), minD = 0.5 + c.radius * 0.8;
-      if (d < minD && d > 0.0001) { blocked = true; nx += (dx / d) * (minD - d); nz += (dz / d) * (minD - d); }
-    }
     // a jeep drives through a ford but not into the deep
     if (c.vehicle && waterDepth(nx, nz) > c.maxDepth) { nx = pos.x; nz = pos.z; blocked = true; c.speed *= -0.2; }
     // thrown back by a charging buffalo
@@ -7951,7 +7384,6 @@ function animate() {
   updateLife(dt, time);
   updateWater(dt, time);
   updateWaterLife(dt, time);
-  updateMaasai(dt, time);
   updateHunt(dt);
   updateMating(dt);
   updateGrassPushers();
